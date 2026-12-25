@@ -25,6 +25,10 @@ le formulaire.
 
 ### Garde-fous
 
+- Envoi refusé (`403`) s'il ne vient pas d'une page du site (`Origin`, sinon
+  `Referer`).
+- Cinq demandes par heure et par adresse IP, et autant par adresse e-mail
+  (`429` au-delà). Le compte vit dans l'instance : il freine, il ne garantit pas.
 - Pot de miel (`website`) : réponse `200` sans envoi.
 - Valeurs des listes déroulantes validées contre une liste fermée côté serveur.
 - Corps de requête plafonné à 64 ko, chaque champ borné en longueur.

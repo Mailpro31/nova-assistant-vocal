@@ -41,3 +41,6 @@ jobs:
 
       - name: Tests logiques v3 (registre, auto-map, custom variables)
         run: python test_v3.py
+
+      - name: Tests du formulaire de démonstration
+        run: node --test tests/demo-request.test.mjs

@@ -1,8 +1,8 @@
 // Nova — réception des demandes de démonstration (Campus / Business).
 //
-// Same-origin par construction : la CSP du site impose `form-action 'self'` et
-// une liste `connect-src` fermée, donc le formulaire ne peut pas poster vers un
-// tiers. Cette fonction est la seule cible autorisée ; elle relaie ensuite la
+// La CSP du site impose `form-action 'self'` et une liste `connect-src` fermée,
+// donc notre formulaire ne peut pas poster vers un tiers. Elle n'empêche pas une
+// page tierce de poster ici : c'est `sameOrigin` qui le refuse. Cette fonction est la seule cible autorisée ; elle relaie ensuite la
 // demande par e-mail côté serveur, où la CSP du navigateur ne s'applique plus.
 //
 // Variables d'environnement (Vercel, jamais dans le dépôt) :
@@ -45,6 +45,31 @@ function isFormPost(req) {
     .includes('application/x-www-form-urlencoded');
 }
 
+// Un navigateur joint toujours `Origin` à un POST ; `Referer` sert de repli.
+function sameOrigin(req) {
+  try {
+    return new URL(req.headers.origin || req.headers.referer).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+const WINDOW_MS = 60 * 60 * 1000;
+const MAX_PER_WINDOW = 5;
+const hits = new Map();
+
+// shortcut: compté par instance et perdu à froid ; passer à une règle du
+// pare-feu Vercel si des envois en masse apparaissent.
+function overLimit(key, now = Date.now()) {
+  for (const [k, times] of hits) {
+    if (now - times.at(-1) >= WINDOW_MS) hits.delete(k);
+  }
+  const recent = (hits.get(key) || []).filter((t) => now - t < WINDOW_MS);
+  if (recent.length >= MAX_PER_WINDOW) return true;
+  hits.set(key, [...recent, now]);
+  return false;
+}
+
 async function readBody(req) {
   if (req.body && typeof req.body === 'object') return req.body;
   const raw = await new Promise((resolve, reject) => {
@@ -69,6 +94,10 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ ok: false, error: 'method_not_allowed' });
+  }
+
+  if (!sameOrigin(req)) {
+    return res.status(403).json({ ok: false, error: 'forbidden' });
   }
 
   let data;
@@ -107,6 +136,15 @@ export default async function handler(req, res) {
     !TIMELINES.has(v.timeline) ||
     !IDPS.has(v.idp);
   if (invalid) return done(400, { ok: false, error: 'invalid' }, 'erreur');
+
+  // `x-real-ip` est posé par Vercel : le visiteur ne peut pas le choisir.
+  if (
+    overLimit(`ip:${req.headers['x-real-ip']}`) ||
+    overLimit(`email:${v.contact_email.toLowerCase()}`)
+  ) {
+    res.setHeader('Retry-After', String(WINDOW_MS / 1000));
+    return done(429, { ok: false, error: 'too_many_requests' }, 'erreur');
+  }
 
   const key = process.env.RESEND_API_KEY;
   const inbox = process.env.DEMO_INBOX;
